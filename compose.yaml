@@ -1,7 +1,15 @@
-﻿services:
+services:
   inventory.web:
-    image: inventory.web
+    image: inventorymanagement
     build:
       context: .
-      dockerfile: Inventory.Web/Dockerfile
-
+      dockerfile: InventoryManagementSystem/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: ${INVENTORY_DB_CONNECTION}
+      Jwt__Key: ${INVENTORY_JWT_KEY}
+      Gemini__ApiKey: ${GEMINI_API_KEY}
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
