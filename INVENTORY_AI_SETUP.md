@@ -1,86 +1,62 @@
 # Inventory AI Assistant
 
-The Inventory AI Assistant is a local, read-only chat assistant inside the MVC application.
+The Inventory AI Assistant is an optional, **read-only** chat assistant inside the MVC application. It answers natural-language questions about inventory data and cannot create, update, or delete records.
 
 ## Runtime
 
-- Local model runtime: Ollama
-- Default model: `qwen3:4b`
-- Default endpoint: `http://localhost:11434`
-- .NET integration: OllamaSharp + Microsoft.Extensions.AI
+- Provider: Google Gemini API
+- Endpoint: `https://generativelanguage.googleapis.com/v1beta/`
+- SDK: none. The assistant calls `models/{model}:generateContent` over `HttpClient` with function declarations.
+- Models, in the order they are tried (from `appsettings.json`):
 
-Qwen3 4B is available from the Ollama model library and supports tools/function calling. Microsoft also documents Ollama + `IChatClient` + function invocation for local .NET AI applications.
-
-## Install Ollama
-
-On Linux, install Ollama using the official Ollama installer, then start the service.
-
-Pull the model:
-
-```bash
-ollama pull qwen3:4b
-```
-
-Verify:
-
-```bash
-ollama run qwen3:4b
-```
-
-The application expects Ollama at `http://localhost:11434` by default.
+| Setting | Default | Role |
+| --- | --- | --- |
+| `Gemini:Model` | `gemini-3.1-flash-lite` | first attempt |
+| `Gemini:FallbackModel` | `gemini-3.5-flash-lite` | used when the first model is unavailable or overloaded |
+| `Gemini:BackupModel` | `gemini-3.8-flash` | last attempt before the assistant answers from the local forecast only |
 
 ## Configuration
 
-The application uses:
+The key is read from `Gemini:ApiKey` in configuration, or from the `GEMINI_API_KEY` environment variable when that setting is empty. Never commit the key.
 
-```json
-"Ollama": {
-  "Endpoint": "http://localhost:11434",
-  "Model": "qwen3:4b"
-}
+```bash
+dotnet user-secrets set "Gemini:ApiKey" "YOUR_GEMINI_API_KEY" --project InventoryManagementSystem/InventoryManagementSystem.csproj
 ```
 
-Change these values when another local model or endpoint is preferred.
+For a container, pass it as an environment variable:
 
-## What the assistant can query
+```bash
+export GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
+docker compose up --build
+```
 
-The assistant currently has read-only tools for:
+Without a key the assistant still renders, but it reports that it is not configured and answers from the local data it can reach without a model. The rest of the application is unaffected.
 
-- inventory overview
-- product search
-- product stock
-- low-stock products
-- top-selling products
-- sales summary
-- purchase summary
+## Where it appears
+
+- Route: `/InventoryAi`
+- Access: users in the **Admin** or **Manager** role. Employees do not see it.
+- The page posts the conversation to `InventoryAiController.Ask` with an antiforgery token and keeps the last few messages as context.
+
+## What it can answer
+
+The assistant exposes read-only functions over the existing services and repositories:
+
+- low-stock products and their thresholds
+- current stock for a named product
+- sales summaries for a number of days
+- purchase summaries for a number of days
 - recent stock movements
-- product movement history
-- supplier activity
-- customer sales
-- category summary
+- suppliers, customers and categories
 
-The model chooses the appropriate tool from the user's natural-language question.
+Every function reads through `IUnitOfWork`; none of them writes. The assistant is instructed to answer only from the returned data and to say when a question is outside inventory.
 
-## Example questions
+## Failure behaviour
 
-```
-Which products are low in stock?
-How much stock do we have for SKU-1001?
-What were our top selling products in the last 30 days?
-How much did we spend on purchases this month?
-Show me the recent stock movements.
-How much did customer Ahmed spend in the last 90 days?
-Which supplier supplied the most products?
-```
+- If the primary model returns an error or times out, the request moves to the fallback and then the backup model.
+- If all three fail, the assistant returns a local answer built from the ML.NET forecast summarizer and the low-stock data, and says the model was unavailable.
+- Requests are cancelled with the page request; a cancelled request falls back to the same local answer instead of failing.
 
-Arabic is supported too.
+## Data sent to Gemini
 
-## Security
-
-The assistant is read-only. No AI tool can create, update, or delete inventory records.
-
-Access to the chat page is currently limited to Admin and Manager roles.
-
-## ML.NET
-
-The existing ML.NET forecasting implementation remains separate and continues to power the Daily Inventory Report. The chat assistant is the conversational layer that can query live application data.
+Only the user's question, the last few messages of the conversation, and the data returned by the read-only functions are sent. No credentials, connection strings, or user records beyond what a question asks for are included.
